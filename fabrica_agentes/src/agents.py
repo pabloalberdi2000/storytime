@@ -1,7 +1,7 @@
 """Prompts y nodos de los agentes: Director, Crítico, Arte y Social.
 
-Los nodos "montaje" y "arte" no son LLM: orquestan herramientas deterministas
-(edge-tts, pollinations.ai, faster-whisper, FFmpeg). Todos reportan su progreso
+Los flujos de producción (src/flujos/: imágenes, audio y vídeo) no son LLM: orquestan
+herramientas deterministas (edge-tts, pollinations.ai, faster-whisper, FFmpeg). Todos reportan su progreso
 mediante un callback inyectado en `config["configurable"]["progress"]`.
 """
 
@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import random
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from functools import lru_cache
 
@@ -19,9 +17,6 @@ from langchain_core.runnables import RunnableConfig
 from langchain_groq import ChatGroq
 
 from .state import GuionVideo, PaqueteSocial, ResultadoCritica, VideoState
-from .tools.image_tool import descargar_imagen
-from .tools.tts_tool import generar_audio
-from .tools.video_tool import montar_video
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUTA_EJEMPLOS = os.path.join(BASE_DIR, "estilo", "ejemplos.txt")
@@ -172,57 +167,11 @@ def critico_node(state: VideoState, config: RunnableConfig) -> dict:
 def ruta_tras_critica(state: VideoState) -> str:
     """Arista condicional: vuelve al Director o avanza a producción."""
     if state["critica"].aprobado:
-        return "arte"
+        return "produccion"
     if state.get("intentos", 0) >= MAX_INTENTOS:
         # Límite alcanzado: se produce con la mejor versión disponible en vez de bloquear el flujo.
-        return "arte"
+        return "produccion"
     return "director"
-
-
-# ---------------------------------------------------------------------------
-# Nodo 3: Arte (imágenes en paralelo + voz en off)
-# ---------------------------------------------------------------------------
-
-def arte_node(state: VideoState, config: RunnableConfig) -> dict:
-    guion = state["guion"]
-    carpeta = _carpeta_trabajo(state["job_id"])
-    semilla_base = random.randint(1, 1_000_000)
-    total = len(guion.escenas)
-
-    _progreso(config, f"🎨 Generando {total} imágenes verticales…")
-
-    def generar(indice_escena: int) -> str:
-        escena = guion.escenas[indice_escena]
-        ruta = os.path.join(carpeta, f"escena_{indice_escena + 1:02d}.jpg")
-        return descargar_imagen(escena.prompt_imagen, ruta, seed=semilla_base + indice_escena)
-
-    # Tres descargas simultáneas: pollinations tarda ~5-15 s por imagen.
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        imagenes = list(pool.map(generar, range(total)))
-
-    _progreso(config, "🎙️ Generando voz en off…")
-    audio = generar_audio(
-        _texto_narracion(guion),
-        os.path.join(carpeta, "voz.mp3"),
-        voz=TTS_VOICE,
-    )
-    return {"imagenes": imagenes, "audio_path": audio}
-
-
-# ---------------------------------------------------------------------------
-# Nodo 4: Montaje (faster-whisper + FFmpeg)
-# ---------------------------------------------------------------------------
-
-def montaje_node(state: VideoState, config: RunnableConfig) -> dict:
-    _progreso(config, "✂️ Transcribiendo palabras y montando el vídeo 9:16 (puede tardar un par de minutos)…")
-    carpeta = _carpeta_trabajo(state["job_id"])
-    rutas = montar_video(
-        carpeta=carpeta,
-        imagenes=state["imagenes"],
-        audio=state["audio_path"],
-        texto=_texto_narracion(state["guion"]),
-    )
-    return {"srt_path": rutas["srt_path"], "video_path": rutas["video_path"]}
 
 
 # ---------------------------------------------------------------------------
