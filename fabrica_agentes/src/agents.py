@@ -16,7 +16,7 @@ from functools import lru_cache
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
-from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_groq import ChatGroq
 
 from .state import GuionVideo, PaqueteSocial, ResultadoCritica, VideoState
 from .tools.image_tool import descargar_imagen
@@ -27,7 +27,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUTA_EJEMPLOS = os.path.join(BASE_DIR, "estilo", "ejemplos.txt")
 OUTPUT_DIR = os.path.join(BASE_DIR, "output")
 
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 NUM_ESCENAS = int(os.getenv("NUM_ESCENAS", "5"))
 MAX_INTENTOS = int(os.getenv("MAX_INTENTOS", "3"))
 TTS_VOICE = os.getenv("TTS_VOICE", "es-ES-AlvaroNeural")
@@ -96,9 +96,9 @@ def _ejemplos() -> str:
         return f.read().strip()
 
 
-def _llm(temperatura: float) -> ChatGoogleGenerativeAI:
-    # GOOGLE_API_KEY se lee del entorno automáticamente.
-    return ChatGoogleGenerativeAI(model=GEMINI_MODEL, temperature=temperatura, max_retries=3)
+def _llm(temperatura: float) -> ChatGroq:
+    # GROQ_API_KEY se lee del entorno automáticamente.
+    return ChatGroq(model=GROQ_MODEL, temperature=temperatura, max_retries=3)
 
 
 def _progreso(config: RunnableConfig | None, texto: str) -> None:
@@ -133,7 +133,7 @@ def director_node(state: VideoState, config: RunnableConfig) -> dict:
             f"Corrige obligatoriamente:\n{critica.feedback}"
         )
 
-    llm = _llm(temperatura=0.9).with_structured_output(GuionVideo)
+    llm = _llm(temperatura=0.9).with_structured_output(GuionVideo, method="json_schema")
     guion: GuionVideo = llm.invoke([
         SystemMessage(content=PROMPT_DIRECTOR.format(n=NUM_ESCENAS, ejemplos=_ejemplos())),
         HumanMessage(content=f'Reflexión del autor:\n"""{state["idea"]}"""{instrucciones_extra}'),
@@ -159,7 +159,7 @@ def critico_node(state: VideoState, config: RunnableConfig) -> dict:
         )
         return {"critica": critica, "intentos": intentos}
 
-    llm = _llm(temperatura=0.2).with_structured_output(ResultadoCritica)
+    llm = _llm(temperatura=0.2).with_structured_output(ResultadoCritica, method="json_schema")
     critica: ResultadoCritica = llm.invoke([
         SystemMessage(content=PROMPT_CRITICO.format(minimo=NOTA_MINIMA_APROBADO, ejemplos=_ejemplos())),
         HumanMessage(content=f"Guion a evaluar (JSON):\n{guion.model_dump_json(indent=2)}"),
@@ -234,7 +234,7 @@ def social_node(state: VideoState, config: RunnableConfig) -> dict:
     guion = state["guion"]
 
     try:
-        llm = _llm(temperatura=0.7).with_structured_output(PaqueteSocial)
+        llm = _llm(temperatura=0.7).with_structured_output(PaqueteSocial, method="json_schema")
         social: PaqueteSocial = llm.invoke([
             SystemMessage(content=PROMPT_SOCIAL),
             HumanMessage(content=f"Título: {guion.titulo}\nNarración: {_texto_narracion(guion)}"),

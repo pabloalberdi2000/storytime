@@ -1,4 +1,4 @@
-"""Estado compartido del grafo y esquemas Pydantic (Structured Outputs de Gemini)."""
+"""Estado compartido del grafo y esquemas Pydantic (salida estructurada del LLM)."""
 
 from __future__ import annotations
 

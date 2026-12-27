@@ -15,8 +15,8 @@ from src.tools.telegram_bot import construir_aplicacion  # noqa: E402
 
 
 def comprobar_requisitos() -> str:
-    if not os.getenv("GOOGLE_API_KEY"):
-        sys.exit("Falta GOOGLE_API_KEY en .env (https://aistudio.google.com/apikey)")
+    if not os.getenv("GROQ_API_KEY"):
+        sys.exit("Falta GROQ_API_KEY en .env (https://console.groq.com/keys)")
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     if not token:
         sys.exit("Falta TELEGRAM_BOT_TOKEN en .env (créalo con @BotFather)")
