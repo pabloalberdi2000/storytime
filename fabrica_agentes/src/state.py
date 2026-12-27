@@ -51,7 +51,8 @@ class VideoState(TypedDict, total=False):
     intentos: int                 # Nº de iteraciones Director <-> Crítico
     imagenes: list[str]           # Rutas a las imágenes 1080x1920
     error_imagenes: str | None    # Escenas que no se pudieron descargar (no bloquea el audio)
-    audio_path: str               # Ruta al .mp3 de la voz en off
+    audio_path: str               # Ruta al .mp3 de la voz en off (todas las escenas unidas)
+    duraciones: list[float]       # Segundos de voz de cada escena (marcan la duración de cada imagen)
     srt_path: str                 # Ruta al .ass con los subtítulos quemables
     video_path: str               # Ruta al .mp4 final
     social: PaqueteSocial | None

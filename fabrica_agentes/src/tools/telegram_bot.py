@@ -35,7 +35,7 @@ BOTON_APROBAR = "✅ Aprobar y Publicar"
 BOTON_REGENERAR = "🔄 Regenerar"
 CLAVE_SEMAFORO = "semaforo"
 MIN_CARACTERES = 40
-MAX_CARACTERES = 2000
+MAX_CARACTERES = 3000
 MAX_CAPTION = 1000  # Límite de Telegram: 1024 caracteres por caption.
 
 

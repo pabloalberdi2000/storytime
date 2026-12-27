@@ -271,17 +271,17 @@ def ensamblar_video(
     audio: str,
     overlays: list[Overlay],
     salida: str,
+    duraciones: list[float],
 ) -> str:
     """Une imágenes con Ken Burns + audio + subtítulos superpuestos en un .mp4 9:16.
 
+    Cada imagen dura lo que dura la voz de su escena (`duraciones[i]` en segundos).
     Todas las rutas deben estar dentro de `carpeta`; se usan como nombres relativos.
     """
     if not imagenes:
         raise ValueError("No hay imágenes para ensamblar el vídeo.")
-
-    duracion = duracion_audio(os.path.join(carpeta, audio))
-    por_imagen = duracion / len(imagenes)
-    frames = max(1, math.ceil(por_imagen * FPS)) + 1  # +1 frame de margen para no cortar la voz
+    if len(duraciones) != len(imagenes):
+        raise ValueError(f"Hay {len(imagenes)} imágenes pero {len(duraciones)} duraciones de escena.")
 
     n_img = len(imagenes)
     idx_audio = n_img
@@ -294,6 +294,7 @@ def ensamblar_video(
 
     filtros = []
     for i in range(n_img):
+        frames = max(1, math.ceil(duraciones[i] * FPS)) + 1  # +1 frame de margen para no cortar la voz
         # Escala con cobertura a 2x y recorta; zoompan hace el zoom lento hacia el centro.
         filtros.append(
             f"[{i}:v]scale={ANCHO*2}:{ALTO*2}:force_original_aspect_ratio=increase,"
@@ -335,7 +336,13 @@ def ensamblar_video(
 # Orquestación del montaje (lo que llama el nodo "montaje" del grafo)
 # ---------------------------------------------------------------------------
 
-def montar_video(carpeta: str, imagenes: list[str], audio: str, texto: str) -> dict[str, str]:
+def montar_video(
+    carpeta: str,
+    imagenes: list[str],
+    audio: str,
+    texto: str,
+    duraciones: list[float],
+) -> dict[str, str]:
     """Transcribe, genera subtítulos y ensambla el .mp4. Devuelve rutas absolutas."""
     audio_nombre = os.path.basename(audio)
     palabras = transcribir_palabras(os.path.join(carpeta, audio_nombre), texto)
@@ -356,5 +363,6 @@ def montar_video(carpeta: str, imagenes: list[str], audio: str, texto: str) -> d
         audio=audio_nombre,
         overlays=overlays,
         salida="video_final.mp4",
+        duraciones=duraciones,
     )
     return {"srt_path": ruta_ass, "video_path": ruta_mp4}

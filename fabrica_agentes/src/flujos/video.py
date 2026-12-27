@@ -23,5 +23,6 @@ def video_node(state: VideoState, config: RunnableConfig) -> dict:
         imagenes=state["imagenes"],
         audio=state["audio_path"],
         texto=_texto_narracion(state["guion"]),
+        duraciones=state["duraciones"],
     )
     return {"srt_path": rutas["srt_path"], "video_path": rutas["video_path"]}

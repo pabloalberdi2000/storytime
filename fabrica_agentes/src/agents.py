@@ -7,8 +7,11 @@ mediante un callback inyectado en `config["configurable"]["progress"]`.
 
 from __future__ import annotations
 
+import difflib
 import json
+import math
 import os
+import re
 from datetime import datetime
 from functools import lru_cache
 
@@ -23,7 +26,9 @@ RUTA_EJEMPLOS = os.path.join(BASE_DIR, "estilo", "ejemplos.txt")
 OUTPUT_DIR = os.path.join(BASE_DIR, "output")
 
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-NUM_ESCENAS = int(os.getenv("NUM_ESCENAS", "5"))
+CARACTERES_POR_ESCENA = int(os.getenv("CARACTERES_POR_ESCENA", "400"))
+MIN_ESCENAS, MAX_ESCENAS = 3, 15
+UMBRAL_FIDELIDAD = 0.9  # Proporción mínima del texto del autor que debe conservarse
 MAX_INTENTOS = int(os.getenv("MAX_INTENTOS", "3"))
 TTS_VOICE = os.getenv("TTS_VOICE", "es-ES-AlvaroNeural")
 NOTA_MINIMA_APROBADO = 7
@@ -34,44 +39,31 @@ NOTA_MINIMA_APROBADO = 7
 # ---------------------------------------------------------------------------
 
 PROMPT_DIRECTOR = """Eres el DIRECTOR de una fábrica de vídeos verticales (9:16) para TikTok e Instagram Reels.
-Conviertes una reflexión personal en un guion de EXACTAMENTE {n} escenas.
+Tu trabajo es REPARTIR el texto del autor en escenas. No lo reescribes: apenas lo tocas.
 
-Reglas de guion:
-- Narración en primera persona, en español, con tono cercano, honesto y reflexivo.
-- La primera escena es un gancho de una frase que detenga el scroll.
-- Cada texto_voz tiene 1 o 2 frases, máximo 25 palabras.
-- Entre todas las escenas, la narración dura entre 25 y 45 segundos hablada.
-- Evita clichés motivacionales vacíos ("tú puedes", "nunca te rindas").
-- La última escena cierra con una idea que invite a reflexionar.
+Reglas de texto (muy importantes):
+- Divide el texto del autor en EXACTAMENTE {n} escenas consecutivas, en el mismo orden.
+- El texto_voz de cada escena es un fragmento literal del texto del autor. Unidos en orden, deben reproducir todo el texto original.
+- No añadas, no resumas y no cambies palabras. Solo puedes corregir erratas evidentes.
+- Corta en finales de frase o de idea. Cada escena debe tener sentido por sí sola.
 
 Reglas de imagen (prompt_imagen):
-- Escrito en INGLÉS, describe una escena realista o cinematográfica en formato vertical.
+- Escrito en INGLÉS, describe una escena realista o cinematográfica en formato vertical 9:16.
 - Sin texto, letras, logotipos ni personas reconocibles.
-- Mantén coherencia visual entre escenas (mismo estilo, paleta y época).
-
-Aprende el ESTILO del autor a partir de estos ejemplos. No los copies, imita su voz:
-<ejemplos>
-{ejemplos}
-</ejemplos>
+- Mantén coherencia visual entre escenas (mismo estilo, paleta y época) y que cada imagen refleje su fragmento.
 """
 
-PROMPT_CRITICO = """Eres el CRÍTICO de calidad de una fábrica de vídeos virales. Evalúas un guion con rigor.
+PROMPT_CRITICO = """Eres el CRÍTICO de calidad de una fábrica de vídeos virales. Revisas la división del guion.
+El texto del autor no se puede cambiar; solo se comprueba cómo está repartido y las imágenes.
 
 Criterios (cada uno pesa en la nota de 0 a 10):
-1. Gancho: ¿la primera escena detiene el scroll?
-2. Autenticidad: ¿suena a una persona real reflexionando, sin clichés ni frases vacías?
-3. Estilo: ¿se parece al tono de los ejemplos del autor?
-4. Ritmo: ¿la narración total dura entre 25 y 45 segundos y cada escena es breve?
-5. Cierre: ¿la última escena deja una idea memorable?
-6. Imágenes: ¿los prompt_imagen están en inglés, son verticales y no piden texto ni personas reconocibles?
+1. Cortes: cada escena es una idea completa y los cortes caen en pausas naturales.
+2. Imágenes: los prompt_imagen están en inglés, son verticales y no piden texto ni personas reconocibles.
+3. Coherencia: cada prompt_imagen refleja su fragmento de texto y las escenas mantienen un mismo estilo visual.
+4. Erratas: las correcciones al texto son mínimas y no cambian el sentido.
 
 Marca aprobado=true solo si la puntuación es {minimo} o más y no hay fallos graves.
 Si no está aprobado, el feedback debe ser concreto: qué escena cambiar y cómo.
-
-Ejemplos de referencia del autor:
-<ejemplos>
-{ejemplos}
-</ejemplos>
 """
 
 PROMPT_SOCIAL = """Eres el Community Manager de una cuenta de reflexiones personales en TikTok e Instagram.
@@ -116,9 +108,23 @@ def _texto_narracion(guion: GuionVideo) -> str:
 # Nodo 1: Director (LLM, Structured Output)
 # ---------------------------------------------------------------------------
 
+def escenas_objetivo(texto: str) -> int:
+    """Nº de escenas según la longitud del texto: una escena por CARACTERES_POR_ESCENA."""
+    return min(MAX_ESCENAS, max(MIN_ESCENAS, round(len(texto) / CARACTERES_POR_ESCENA)))
+
+
+def _palabras(texto: str) -> list[str]:
+    return re.findall(r"\w+", texto.lower())
+
+
+def fidelidad(original: str, dividido: str) -> float:
+    """Proporción (0-1) del texto original que se conserva al unir las escenas."""
+    return difflib.SequenceMatcher(None, _palabras(original), _palabras(dividido), autojunk=False).ratio()
+
+
 def director_node(state: VideoState, config: RunnableConfig) -> dict:
     intento = state.get("intentos", 0) + 1
-    _progreso(config, f"🎬 Director escribiendo guion (versión {intento})…")
+    _progreso(config, f"🎬 Director repartiendo el texto (versión {intento})…")
 
     instrucciones_extra = ""
     critica = state.get("critica")
@@ -128,16 +134,17 @@ def director_node(state: VideoState, config: RunnableConfig) -> dict:
             f"Corrige obligatoriamente:\n{critica.feedback}"
         )
 
-    llm = _llm(temperatura=0.9).with_structured_output(GuionVideo, method="json_schema")
+    n = escenas_objetivo(state["idea"])
+    llm = _llm(temperatura=0.3).with_structured_output(GuionVideo, method="json_schema")
     guion: GuionVideo = llm.invoke([
-        SystemMessage(content=PROMPT_DIRECTOR.format(n=NUM_ESCENAS, ejemplos=_ejemplos())),
-        HumanMessage(content=f'Reflexión del autor:\n"""{state["idea"]}"""{instrucciones_extra}'),
+        SystemMessage(content=PROMPT_DIRECTOR.format(n=n)),
+        HumanMessage(content=f'Texto del autor:\n"""{state["idea"]}"""{instrucciones_extra}'),
     ])
     return {"guion": guion}
 
 
 # ---------------------------------------------------------------------------
-# Nodo 2: Crítico (LLM + comprobaciones deterministas)
+# Nodo 2: Crítico (comprobaciones deterministas + LLM)
 # ---------------------------------------------------------------------------
 
 def critico_node(state: VideoState, config: RunnableConfig) -> dict:
@@ -145,18 +152,34 @@ def critico_node(state: VideoState, config: RunnableConfig) -> dict:
     guion = state["guion"]
     intentos = state.get("intentos", 0) + 1
 
-    # Comprobación estructural: no gastamos LLM si el número de escenas es incorrecto.
-    if len(guion.escenas) != NUM_ESCENAS:
+    # Nº de escenas: tolerancia del 20 % sobre el objetivo (mínimo ±1).
+    objetivo = escenas_objetivo(state["idea"])
+    tolerancia = max(1, objetivo // 5)
+    if abs(len(guion.escenas) - objetivo) > tolerancia:
         critica = ResultadoCritica(
             aprobado=False,
             puntuacion=0,
-            feedback=f"El guion debe tener exactamente {NUM_ESCENAS} escenas y tiene {len(guion.escenas)}.",
+            feedback=f"El guion debe tener unas {objetivo} escenas (±{tolerancia}) y tiene {len(guion.escenas)}.",
+        )
+        return {"critica": critica, "intentos": intentos}
+
+    # Fidelidad: el texto del autor debe conservarse casi entero.
+    texto_escenas = " ".join(e.texto_voz for e in guion.escenas)
+    ratio = fidelidad(state["idea"], texto_escenas)
+    if ratio < UMBRAL_FIDELIDAD:
+        critica = ResultadoCritica(
+            aprobado=False,
+            puntuacion=0,
+            feedback=(
+                f"Has reescrito demasiado el texto (conservado {ratio:.0%}, mínimo {UMBRAL_FIDELIDAD:.0%}). "
+                "Usa fragmentos literales del texto del autor y no añadas ni resumas."
+            ),
         )
         return {"critica": critica, "intentos": intentos}
 
     llm = _llm(temperatura=0.2).with_structured_output(ResultadoCritica, method="json_schema")
     critica: ResultadoCritica = llm.invoke([
-        SystemMessage(content=PROMPT_CRITICO.format(minimo=NOTA_MINIMA_APROBADO, ejemplos=_ejemplos())),
+        SystemMessage(content=PROMPT_CRITICO.format(minimo=NOTA_MINIMA_APROBADO)),
         HumanMessage(content=f"Guion a evaluar (JSON):\n{guion.model_dump_json(indent=2)}"),
     ])
     # Aplicamos el umbral en código para no depender solo del booleano del modelo.
