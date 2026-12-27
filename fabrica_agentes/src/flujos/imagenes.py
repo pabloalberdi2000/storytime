@@ -1,4 +1,8 @@
-"""Flujo de imágenes: una imagen vertical por escena (pollinations.ai), en paralelo."""
+"""Flujo de imágenes: una imagen vertical por escena (pollinations.ai), en paralelo.
+
+No lanza excepciones: si alguna escena falla, lo anota en `error_imagenes` para que el
+flujo de audio termine igualmente y el reintento del job pida solo las imágenes que faltan.
+"""
 
 from __future__ import annotations
 
@@ -31,6 +35,17 @@ def imagenes_node(state: VideoState, config: RunnableConfig) -> dict:
 
     # Tres descargas simultáneas: pollinations tarda ~5-15 s por imagen.
     with ThreadPoolExecutor(max_workers=3) as pool:
-        imagenes = list(pool.map(generar, range(total)))
+        futuros = [pool.submit(generar, i) for i in range(total)]
 
-    return {"imagenes": imagenes}
+        imagenes: list[str] = []
+        errores: list[str] = []
+        for i, futuro in enumerate(futuros):
+            try:
+                imagenes.append(futuro.result())
+            except Exception as exc:  # noqa: BLE001 - se anota y se decide después
+                errores.append(f"escena {i + 1}: {exc}")
+
+    if errores:
+        _progreso(config, f"⚠️ {len(errores)} de {total} imágenes fallaron. El audio sigue en marcha.")
+        return {"error_imagenes": " | ".join(errores)}
+    return {"imagenes": imagenes, "error_imagenes": None}
