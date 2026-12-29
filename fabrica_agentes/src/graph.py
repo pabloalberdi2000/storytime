@@ -2,8 +2,7 @@
 
     START -> director -> critico --(no aprobado y quedan intentos)--> director
                               \\--(aprobado o límite alcanzado)-----> produccion
-    produccion -> imagenes ─┐   (en paralelo)
-    produccion -> audio ────┴-> video -> social -> END
+    produccion -> audio -> video (Remotion) -> social -> END
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ from functools import lru_cache
 from langgraph.graph import END, START, StateGraph
 
 from . import agents
-from .flujos import audio_node, imagenes_node, video_node
+from .flujos import audio_node, video_node
 from .persistencia import cargar_estado_job, guardar_estado_job
 from .state import VideoState
 
@@ -45,7 +44,6 @@ def construir_grafo():
     grafo.add_node("director", agents.director_node)
     grafo.add_node("critico", agents.critico_node)
     grafo.add_node("produccion", _produccion_node)
-    grafo.add_node("imagenes", imagenes_node)
     grafo.add_node("audio", audio_node)
     grafo.add_node("video", video_node)
     grafo.add_node("social", agents.social_node)
@@ -61,11 +59,8 @@ def construir_grafo():
         agents.ruta_tras_critica,
         {"director": "director", "produccion": "produccion"},
     )
-    # Imágenes y audio son independientes: corren en paralelo.
-    grafo.add_edge("produccion", "imagenes")
     grafo.add_edge("produccion", "audio")
-    # El vídeo solo empieza cuando ambos flujos han terminado.
-    grafo.add_edge(["imagenes", "audio"], "video")
+    grafo.add_edge("audio", "video")
     grafo.add_edge("video", "social")
     grafo.add_edge("social", END)
 

@@ -41,7 +41,7 @@ def _unir(carpeta: str, partes: list[str], salida: str) -> None:
     resultado = subprocess.run(
         ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
          "-f", "concat", "-safe", "0", "-i", "audios.txt",
-         "-c:a", "libmp3lame", "-b:a", "192k", os.path.basename(salida)],
+         "-c:a", "libmp3lame", "-b:a", "192k", "-ac", "2", "-ar", "44100", os.path.basename(salida)],
         cwd=carpeta, capture_output=True, text=True,
     )
     if resultado.returncode != 0:

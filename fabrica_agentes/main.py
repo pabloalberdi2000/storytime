@@ -20,6 +20,8 @@ def comprobar_requisitos() -> str:
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     if not token:
         sys.exit("Falta TELEGRAM_BOT_TOKEN en .env (créalo con @BotFather)")
+    if shutil.which("npx") is None:
+        sys.exit("No se encuentra npx (Node.js). Instálalo con: brew install node")
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
         sys.exit("No se encuentra ffmpeg/ffprobe en el PATH. Instálalo con: brew install ffmpeg")
     os.makedirs(os.path.join(BASE_DIR, "output"), exist_ok=True)

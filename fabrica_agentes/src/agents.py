@@ -1,7 +1,7 @@
 """Prompts y nodos de los agentes: Director, Crítico, Arte y Social.
 
 Los flujos de producción (src/flujos/: imágenes, audio y vídeo) no son LLM: orquestan
-herramientas deterministas (edge-tts, pollinations.ai, faster-whisper, FFmpeg). Todos reportan su progreso
+herramientas deterministas (edge-tts, faster-whisper, Remotion). Todos reportan su progreso
 mediante un callback inyectado en `config["configurable"]["progress"]`.
 """
 
@@ -38,29 +38,37 @@ NOTA_MINIMA_APROBADO = 7
 # Prompts
 # ---------------------------------------------------------------------------
 
-PROMPT_DIRECTOR = """Eres el DIRECTOR de una fábrica de vídeos verticales (9:16) para TikTok e Instagram Reels.
-Tu trabajo es REPARTIR el texto del autor en escenas. No lo reescribes: apenas lo tocas.
+PROMPT_DIRECTOR = """Eres el DIRECTOR de una fábrica de vídeos de infografía animada (9:16) para TikTok e Instagram Reels.
+Repartes el texto del autor en escenas y eliges qué tipo de escena visual usa cada fragmento.
+No reescribes el texto: apenas lo tocas.
 
-Reglas de texto (muy importantes):
+Reglas de texto:
 - Divide el texto del autor en EXACTAMENTE {n} escenas consecutivas, en el mismo orden.
 - El texto_voz de cada escena es un fragmento literal del texto del autor. Unidos en orden, deben reproducir todo el texto original.
 - No añadas, no resumas y no cambies palabras. Solo puedes corregir erratas evidentes.
 - Corta en finales de frase o de idea. Cada escena debe tener sentido por sí sola.
 
-Reglas de imagen (prompt_imagen):
-- Escrito en INGLÉS, describe una escena realista o cinematográfica en formato vertical 9:16.
-- Sin texto, letras, logotipos ni personas reconocibles.
-- Mantén coherencia visual entre escenas (mismo estilo, paleta y época) y que cada imagen refleje su fragmento.
+Tipos de escena (campo tipo):
+- hook: primera escena. Titulo corto (máx. 6 palabras) del texto e icono (persona, reloj, corazon, bombilla o flecha).
+- comparison: SOLO si el fragmento contiene dos cantidades comparables. Cifra destacada tal como aparece y exactamente 2 barras con sus valores numéricos.
+- cardlist: 2 a 4 puntos clave tomados del fragmento, y un titulo corto.
+- quote: frase de reflexión o de cierre, en cita, sin cambiar sus palabras.
+
+Reglas de datos:
+- NO inventes cifras, valores ni puntos que no estén en el texto del autor.
+- Si el fragmento no tiene cifras comparables, usa hook, cardlist o quote.
+- La primera escena es siempre hook. La última, quote.
+- Varía los tipos: no repitas el mismo tipo más de dos veces seguidas.
 """
 
-PROMPT_CRITICO = """Eres el CRÍTICO de calidad de una fábrica de vídeos virales. Revisas la división del guion.
-El texto del autor no se puede cambiar; solo se comprueba cómo está repartido y las imágenes.
+PROMPT_CRITICO = """Eres el CRÍTICO de calidad de una fábrica de vídeos de infografía animada.
+El texto del autor no se puede cambiar; evalúas cómo está repartido y qué escena visual elige cada fragmento.
 
 Criterios (cada uno pesa en la nota de 0 a 10):
-1. Cortes: cada escena es una idea completa y los cortes caen en pausas naturales.
-2. Imágenes: los prompt_imagen están en inglés, son verticales y no piden texto ni personas reconocibles.
-3. Coherencia: cada prompt_imagen refleja su fragmento de texto y las escenas mantienen un mismo estilo visual.
-4. Erratas: las correcciones al texto son mínimas y no cambian el sentido.
+1. Tipos: cada escena usa el tipo que mejor encaja con su fragmento, sin datos inventados.
+2. Cortes: cada escena es una idea completa y los cortes caen en pausas naturales.
+3. Titulos y puntos: son cortos y se entienden sin contexto.
+4. Ritmo visual: los tipos se alternan y el cierre es una quote.
 
 Marca aprobado=true solo si la puntuación es {minimo} o más y no hay fallos graves.
 Si no está aprobado, el feedback debe ser concreto: qué escena cambiar y cómo.
@@ -122,6 +130,24 @@ def fidelidad(original: str, dividido: str) -> float:
     return difflib.SequenceMatcher(None, _palabras(original), _palabras(dividido), autojunk=False).ratio()
 
 
+def _problemas_de_estructura(guion: GuionVideo) -> list[str]:
+    """Comprueba que cada escena tenga los datos de su tipo. Devuelve los problemas encontrados."""
+    problemas: list[str] = []
+    for i, e in enumerate(guion.escenas, start=1):
+        if e.tipo == "comparison":
+            if not e.cifra or not e.barras or len(e.barras) != 2:
+                problemas.append(f"escena {i} (comparison) necesita cifra y exactamente 2 barras")
+        elif e.tipo == "cardlist":
+            if not e.puntos or not (2 <= len(e.puntos) <= 4):
+                problemas.append(f"escena {i} (cardlist) necesita entre 2 y 4 puntos")
+        elif e.tipo == "quote":
+            if not (e.cita or e.titulo):
+                problemas.append(f"escena {i} (quote) necesita la cita")
+    if guion.escenas and guion.escenas[0].tipo != "hook":
+        problemas.append("la primera escena debe ser de tipo hook")
+    return problemas
+
+
 def director_node(state: VideoState, config: RunnableConfig) -> dict:
     intento = state.get("intentos", 0) + 1
     _progreso(config, f"🎬 Director repartiendo el texto (versión {intento})…")
@@ -175,6 +201,12 @@ def critico_node(state: VideoState, config: RunnableConfig) -> dict:
                 "Usa fragmentos literales del texto del autor y no añadas ni resumas."
             ),
         )
+        return {"critica": critica, "intentos": intentos}
+
+    # Estructura por tipo: datos obligatorios de cada escena visual.
+    problemas = _problemas_de_estructura(guion)
+    if problemas:
+        critica = ResultadoCritica(aprobado=False, puntuacion=0, feedback="; ".join(problemas))
         return {"critica": critica, "intentos": intentos}
 
     llm = _llm(temperatura=0.2).with_structured_output(ResultadoCritica, method="json_schema")

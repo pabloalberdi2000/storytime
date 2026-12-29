@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from pydantic import BaseModel, Field
 
@@ -11,16 +11,34 @@ from pydantic import BaseModel, Field
 # Esquemas Pydantic: el LLM devuelve datos ya validados contra estos modelos.
 # ---------------------------------------------------------------------------
 
+TipoEscena = Literal["hook", "comparison", "cardlist", "quote"]
+Icono = Literal["persona", "reloj", "corazon", "bombilla", "flecha"]
+
+
+class Barra(BaseModel):
+    etiqueta: str = Field(description="Nombre corto de la barra (1-3 palabras).")
+    valor: float = Field(description="Valor numérico que aparece en el texto del autor.")
+
+
 class Escena(BaseModel):
     texto_voz: str = Field(
-        description="Fragmento de la voz en off para esta escena (1-2 frases, en español)."
+        description="Fragmento literal del texto del autor para esta escena (1-2 frases, en español)."
     )
-    prompt_imagen: str = Field(
+    tipo: TipoEscena = Field(
         description=(
-            "Prompt en INGLÉS para generar una imagen vertical 9:16 para esta escena. "
-            "Describe sujeto, ambiente, iluminación y estilo fotográfico. Sin texto ni letras en la imagen."
+            "hook: gancho con icono (primera escena). "
+            "comparison: cifra destacada y 2 barras, SOLO si el texto da dos cantidades comparables. "
+            "cardlist: 2 a 4 puntos clave tomados del texto. "
+            "quote: frase de reflexión o cierre."
         )
     )
+    titulo: str | None = Field(default=None, description="Texto corto para la pastilla amarilla (máx. 6 palabras), tomado del texto.")
+    icono: Icono | None = Field(default=None, description="Solo para hook: el icono que acompaña al gancho.")
+    cifra: str | None = Field(default=None, description="Solo para comparison: la cifra destacada, tal como aparece en el texto.")
+    barras: list[Barra] | None = Field(default=None, description="Solo para comparison: exactamente 2 barras.")
+    puntos: list[str] | None = Field(default=None, description="Solo para cardlist: 2 a 4 puntos clave.")
+    cita: str | None = Field(default=None, description="Solo para quote: la frase a destacar.")
+    autor: str | None = Field(default=None, description="Opcional, solo para quote.")
 
 
 class GuionVideo(BaseModel):
@@ -49,11 +67,8 @@ class VideoState(TypedDict, total=False):
     guion: GuionVideo | None      # Último guion generado por el Director
     critica: ResultadoCritica | None
     intentos: int                 # Nº de iteraciones Director <-> Crítico
-    imagenes: list[str]           # Rutas a las imágenes 1080x1920
-    error_imagenes: str | None    # Escenas que no se pudieron descargar (no bloquea el audio)
     audio_path: str               # Ruta al .mp3 de la voz en off (todas las escenas unidas)
-    duraciones: list[float]       # Segundos de voz de cada escena (marcan la duración de cada imagen)
-    srt_path: str                 # Ruta al .ass con los subtítulos quemables
+    duraciones: list[float]       # Segundos de voz de cada escena (marcan cuánto dura cada escena visual)
     video_path: str               # Ruta al .mp4 final
     social: PaqueteSocial | None
     error: str | None
